@@ -3,6 +3,10 @@
 [![Python](https://img.shields.io/badge/Python-3.8%2B-blue)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)](https://www.microsoft.com/windows)
 
+<img width="182" height="153" alt="image" src="https://github.com/user-attachments/assets/3023673d-7c0a-4a94-ac42-dc9d09b905d9" />
+<img width="178" height="152" alt="image" src="https://github.com/user-attachments/assets/0244b57a-5186-4fcc-85e9-e6d493cd4a60" />
+
+
 一个复刻 **《凉宫春日的忧郁》16话结尾时钟** 效果的 Windows 桌面透明时钟挂件。  
 表盘整体每秒逆时针转动 6°，红色秒针固定在正上方不动，看起来就像秒针在表盘刻度上逐秒扫过。
 
