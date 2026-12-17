@@ -3,7 +3,7 @@
 [![Python](https://img.shields.io/badge/Python-3.8%2B-blue)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)](https://www.microsoft.com/windows)
 
-一个复刻 **ESP32-S3 PFD 第 4 页** 效果的 Windows 桌面透明时钟挂件。  
+一个复刻 **《凉宫春日的忧郁》16话结尾时钟** 效果的 Windows 桌面透明时钟挂件。  
 表盘整体每秒逆时针转动 6°，红色秒针固定在正上方不动，看起来就像秒针在表盘刻度上逐秒扫过。
 
 ## 直接下载
