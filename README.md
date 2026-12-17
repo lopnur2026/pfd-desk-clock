@@ -6,6 +6,10 @@
 一个复刻 **ESP32-S3 PFD 第 4 页** 效果的 Windows 桌面透明时钟挂件。  
 表盘整体每秒逆时针转动 6°，红色秒针固定在正上方不动，看起来就像秒针在表盘刻度上逐秒扫过。
 
+## 直接下载
+
+如果你不想安装 Python，可以直接到本仓库的 **Releases** 页面下载 `PFD-Desk-Clock.exe`，双击即可运行，无需安装任何运行环境。
+
 ## 功能
 
 - 纯透明、无边框、始终置顶的桌面挂件
@@ -66,9 +70,10 @@ CX, CY, R = 120, 118, 102
 
 ```text
 .
-├── clock_widget.pyw    # 主程序（Win32 分层窗口 + Pillow 渲染）
-├── 启动时钟.bat         # 双击启动脚本
-├── requirements.txt    # Python 依赖
+├── clock_widget.pyw          # 主程序（Win32 分层窗口 + Pillow 渲染）
+├── 启动时钟.bat               # 双击启动脚本（需要 Python）
+├── requirements.txt          # Python 依赖
+├── .github/workflows/        # 自动构建并发布独立 exe
 └── README.md
 ```
 

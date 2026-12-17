@@ -1,0 +1,44 @@
+name: Build Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install pillow pyinstaller
+
+      - name: Build standalone exe
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name PFD-Desk-Clock clock_widget.pyw
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: PFD Desk Clock v1.0.0
+          body: |
+            Windows 独立运行版（无需安装 Python）：
+
+            - 下载 `PFD-Desk-Clock.exe` 双击即可运行
+            - 支持白色 / 黑色表盘切换
+            - 左键按住窗口任意位置拖动，右键菜单退出
+            - 始终置顶、透明背景、自动记住位置和主题
+            - 开源协议：MIT
+          files: dist/PFD-Desk-Clock.exe
