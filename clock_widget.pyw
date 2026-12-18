@@ -2,10 +2,13 @@
 """
 PFD 时钟 —— Windows 桌面透明挂件
 - 无边框、背景透明，整个矩形窗口都接收鼠标，不会点到后面的桌面图标
-- 左键按住窗口任意位置即可拖动；右键任意位置弹出退出菜单
+- 左键按住窗口任意位置即可拖动；右键任意位置弹出菜单（含自适应主题）
 - 表盘每秒逆时针转 6°，红色秒针固定垂直向上
 - 底部日期时间已去掉，只保留圆形表盘
+- 自适应主题：根据表盘背后的实际背景逐像素取反，暗底白字、亮底黑字
 """
+
+__version__ = "1.1.0"
 
 import ctypes
 import datetime
@@ -14,7 +17,7 @@ import os
 import traceback
 from ctypes import wintypes
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 # ---------------- 可调参数 ----------------
 SCALE = 1.25          # 整体缩放，想大一点就改 1.5
@@ -31,6 +34,7 @@ WS_POPUP = 0x80000000
 WS_EX_LAYERED = 0x00080000
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_TOPMOST = 0x00000008
+SW_HIDE = 0
 SW_SHOWNOACTIVATE = 4
 
 WM_DESTROY = 0x0002
@@ -39,6 +43,7 @@ WM_NCHITTEST = 0x0084
 WM_LBUTTONDOWN = 0x0201
 WM_RBUTTONUP = 0x0205
 WM_NCLBUTTONDOWN = 0x00A1
+WM_ENTERSIZEMOVE = 0x0231
 WM_EXITSIZEMOVE = 0x0232
 WM_CLOSE = 0x0010
 
@@ -56,6 +61,9 @@ SM_CYSCREEN = 1
 IDC_ARROW = 32512
 TPM_RETURNCMD = 0x0100
 MF_STRING = 0x00000000
+MF_CHECKED = 0x00000008
+MF_SEPARATOR = 0x00000800
+SRCCOPY = 0x00CC0020
 
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT,
@@ -154,6 +162,8 @@ user32.GetSystemMetrics.argtypes = [ctypes.c_int]
 user32.GetSystemMetrics.restype = ctypes.c_int
 user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
 user32.FindWindowW.restype = wintypes.HWND
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.IsWindowVisible.restype = wintypes.BOOL
 
 gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
 gdi32.CreateCompatibleDC.restype = wintypes.HDC
@@ -164,6 +174,11 @@ gdi32.CreateDIBSection.argtypes = [
 gdi32.CreateDIBSection.restype = wintypes.HBITMAP
 gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
 gdi32.SelectObject.restype = wintypes.HGDIOBJ
+gdi32.BitBlt.argtypes = [
+    wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD,
+]
+gdi32.BitBlt.restype = wintypes.BOOL
 
 user32.GetDC.argtypes = [wintypes.HWND]
 user32.GetDC.restype = wintypes.HDC
@@ -278,6 +293,109 @@ def render_clock(now, black_theme=False):
     return bgra.tobytes()
 
 
+def render_clock_adaptive(now, bg_image):
+    """自适应主题：按表盘背后每个像素的明暗选择黑/白前景。
+
+    背景暗的地方画白色，背景亮的地方画黑色；同一根刻度/数字横跨
+    明暗交界时，覆盖在暗处的部分自动变白、亮处的部分自动变黑。
+    红色秒针和中心点保持红色不变。
+    """
+    w = BASE_W * SS
+    h = BASE_H * SS
+
+    def s(v):
+        return v * SS
+
+    # 分三层灰度蒙版绘制：主要元素、小刻度、红色秒针
+    primary = Image.new("L", (w, h), 0)
+    minor = Image.new("L", (w, h), 0)
+    red = Image.new("L", (w, h), 0)
+    dp = ImageDraw.Draw(primary)
+    dm = ImageDraw.Draw(minor)
+    dr = ImageDraw.Draw(red)
+
+    cx, cy, r = s(CX), s(CY), s(R)
+    dial_rot = -now.second * 6.0
+
+    # 外圈
+    outer_w = max(1, int(round(s(1.5))))
+    dp.ellipse([cx - r, cy - r, cx + r, cy + r], outline=255, width=outer_w)
+
+    # 60 个刻度
+    for i in range(60):
+        a = math.radians(i * 6.0 + dial_rot)
+        outer = R - 6
+        if i % 5 == 0:
+            inner = R - 17
+            target = dp
+            tick_w = max(1, int(round(s(1.6))))
+        else:
+            inner = R - 12
+            target = dm
+            tick_w = max(1, int(round(s(1.0))))
+        x1 = s(CX + math.sin(a) * inner)
+        y1 = s(CY - math.cos(a) * inner)
+        x2 = s(CX + math.sin(a) * outer)
+        y2 = s(CY - math.cos(a) * outer)
+        target.line([(x1, y1), (x2, y2)], fill=255, width=tick_w)
+
+    # 1~12 数字
+    for n in range(1, 13):
+        a = math.radians(n * 30.0 + dial_rot)
+        tx = s(CX + math.sin(a) * NUM_RADIUS)
+        ty = s(CY - math.cos(a) * NUM_RADIUS)
+        dp.text((tx, ty), str(n), font=FONT_NUM, fill=255, anchor="mm")
+
+    def thick_line(draw_obj, angle_deg, length, thickness):
+        a = math.radians(angle_deg)
+        dx, dy = math.sin(a), -math.cos(a)
+        x0, y0 = s(CX), s(CY)
+        x1 = s(CX + dx * length)
+        y1 = s(CY + dy * length)
+        draw_obj.line([(x0, y0), (x1, y1)], fill=255,
+                      width=max(1, int(round(s(thickness)))))
+
+    minute_angle = (now.minute + now.second / 60.0) * 6.0 + dial_rot
+    hour_angle = ((now.hour % 12) + now.minute / 60.0 +
+                  now.second / 3600.0) * 30.0 + dial_rot
+    thick_line(dp, hour_angle, 47.0, 4.0)
+    thick_line(dp, minute_angle, 71.0, 2.5)
+    thick_line(dr, 0.0, R - 16.0, 1.8)
+    dot_r = s(4.6)
+    dr.ellipse([cx - dot_r, cy - dot_r, cx + dot_r, cy + dot_r], fill=255)
+
+    size = (OUT_W, OUT_H)
+    primary = primary.resize(size, Image.Resampling.LANCZOS)
+    minor = minor.resize(size, Image.Resampling.LANCZOS)
+    minor = minor.point([(v * 230) // 255 for v in range(256)])
+    red = red.resize(size, Image.Resampling.LANCZOS)
+
+    fg_alpha = ImageChops.lighter(primary, minor)
+
+    # 背景亮度：轻微模糊后再判断，避免壁纸/文字的单像素噪点让线条跳色
+    if bg_image.size != size:
+        bg_image = bg_image.resize(size, Image.Resampling.BILINEAR)
+    lum = bg_image.convert("L").filter(ImageFilter.GaussianBlur(radius=1.5))
+    # 背景暗 -> 该像素前景选白色；背景亮 -> 前景选黑色
+    dark_mask = lum.point([255 if v < 128 else 0 for v in range(256)])
+
+    # 主体层：RGB 用 dark_mask 决定白或黑，alpha 用线条覆盖率
+    main_layer = Image.merge("RGBA", (dark_mask, dark_mask, dark_mask, fg_alpha))
+    # 红色秒针层
+    r_const = Image.new("L", size, 255)
+    gb_const = Image.new("L", size, 32)
+    red_layer = Image.merge("RGBA", (r_const, gb_const, gb_const, red))
+
+    out = Image.alpha_composite(main_layer, red_layer)
+    rr, gg, bb, aa = out.split()
+    rr = ImageChops.multiply(rr, aa)
+    gg = ImageChops.multiply(gg, aa)
+    bb = ImageChops.multiply(bb, aa)
+    aa = ImageChops.lighter(aa, Image.new("L", size, 1))
+    bgra = Image.merge("RGBA", (bb, gg, rr, aa))
+    return bgra.tobytes()
+
+
 # ---------------- 全局状态 ----------------
 g_hwnd = None
 g_wndproc = None
@@ -286,7 +404,15 @@ g_mem_dc = None
 g_dib = None
 g_old_bitmap = None
 g_bits = ctypes.c_void_p()
-g_black_theme = False
+g_cap_dc = None
+g_cap_dib = None
+g_cap_old_bitmap = None
+g_cap_bits = ctypes.c_void_p()
+g_theme_mode = "white"      # white / black / auto
+g_black_theme = False       # 最近一次手动固定主题：False=白，True=黑
+g_last_bg = None            # 最近一次捕获到的背景（自适应主题用）
+g_in_move = False
+g_menu_open = False
 
 
 def config_dir():
@@ -307,17 +433,31 @@ def config_theme_path():
     return os.path.join(config_dir(), "theme.txt")
 
 
-def load_theme():
+def load_theme_state():
+    mode = "white"
+    prev_black = False
     try:
         with open(config_theme_path(), "r", encoding="utf-8") as f:
-            return f.read().strip().lower() == "black"
+            parts = f.read().strip().lower().split()
+        if parts:
+            first = parts[0]
+            if first in ("white", "black", "auto"):
+                mode = first
+        if mode == "black":
+            prev_black = True
+        elif mode == "white":
+            prev_black = False
+        elif len(parts) > 1 and parts[1] == "black":
+            prev_black = True
     except Exception:
-        return False
+        pass
+    return mode, prev_black
 
 
-def save_theme():
+def save_theme_state():
     try:
         with open(config_theme_path(), "w", encoding="utf-8") as f:
+            f.write("%s\n" % g_theme_mode)
             f.write("black\n" if g_black_theme else "white\n")
     except Exception:
         pass
@@ -372,17 +512,89 @@ def ensure_dib():
     g_old_bitmap = gdi32.SelectObject(g_mem_dc, g_dib)
 
 
+def ensure_capture_dib():
+    """创建一块用于抓取屏幕背景的 DIB。"""
+    global g_cap_dc, g_cap_dib, g_cap_old_bitmap
+    if g_cap_dc:
+        return
+    screen_dc = user32.GetDC(None)
+    g_cap_dc = gdi32.CreateCompatibleDC(screen_dc)
+    user32.ReleaseDC(None, screen_dc)
+
+    bmi = BITMAPINFO()
+    bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+    bmi.bmiHeader.biWidth = OUT_W
+    bmi.bmiHeader.biHeight = -OUT_H
+    bmi.bmiHeader.biPlanes = 1
+    bmi.bmiHeader.biBitCount = 32
+    bmi.bmiHeader.biCompression = 0
+    g_cap_dib = gdi32.CreateDIBSection(g_cap_dc, ctypes.byref(bmi),
+                                       DIB_RGB_COLORS,
+                                       ctypes.byref(g_cap_bits), None, 0)
+    g_cap_old_bitmap = gdi32.SelectObject(g_cap_dc, g_cap_dib)
+
+
+def capture_background(x, y):
+    """抓取挂件背后那块桌面的真实画面（RGB 图像）。
+
+    抓取瞬间把分层窗口隐藏、同步 BitBlt 后立刻显示回去；
+    中间不进入消息循环，正常情况下只有几毫秒，不会看到闪屏。
+    """
+    if not g_hwnd:
+        return None
+    try:
+        ensure_capture_dib()
+        was_visible = bool(user32.IsWindowVisible(g_hwnd))
+        if was_visible:
+            user32.ShowWindow(g_hwnd, SW_HIDE)
+        screen_dc = user32.GetDC(None)
+        ok = gdi32.BitBlt(g_cap_dc, 0, 0, OUT_W, OUT_H,
+                          screen_dc, x, y, SRCCOPY)
+        user32.ReleaseDC(None, screen_dc)
+        if was_visible:
+            user32.ShowWindow(g_hwnd, SW_SHOWNOACTIVATE)
+        if not ok:
+            return None
+        raw = ctypes.string_at(g_cap_bits, OUT_W * OUT_H * 4)
+        img = Image.frombuffer("RGBA", (OUT_W, OUT_H), raw,
+                               "raw", "BGRA", 0, 1).copy()
+        return img.convert("RGB")
+    except Exception:
+        try:
+            if g_hwnd and not user32.IsWindowVisible(g_hwnd):
+                user32.ShowWindow(g_hwnd, SW_SHOWNOACTIVATE)
+        except Exception:
+            pass
+        return None
+
+
 def paint(now=None):
-    global g_last_second
+    global g_last_second, g_last_bg
     if now is None:
         now = datetime.datetime.now()
-    bgra = render_clock(now, g_black_theme)
+
+    rect = wintypes.RECT()
+    user32.GetWindowRect(g_hwnd, ctypes.byref(rect))
+
+    if g_theme_mode == "auto":
+        bg = None
+        if not g_in_move and not g_menu_open:
+            bg = capture_background(rect.left, rect.top)
+            if bg is not None:
+                g_last_bg = bg
+        if bg is None:
+            bg = g_last_bg
+        if bg is not None:
+            bgra = render_clock_adaptive(now, bg)
+        else:
+            bgra = render_clock(now, g_black_theme)
+    else:
+        bgra = render_clock(now, g_black_theme)
+
     ensure_dib()
     ctypes.memmove(g_bits, bgra, len(bgra))
     g_last_second = now.second
 
-    rect = wintypes.RECT()
-    user32.GetWindowRect(g_hwnd, ctypes.byref(rect))
     pt_dst = wintypes.POINT(rect.left, rect.top)
     pt_src = wintypes.POINT(0, 0)
     size = wintypes.SIZE(OUT_W, OUT_H)
@@ -396,6 +608,7 @@ def paint(now=None):
 
 
 def wnd_proc(hwnd, msg, wparam, lparam):
+    global g_black_theme, g_theme_mode, g_in_move, g_menu_open
     if msg == WM_NCHITTEST:
         # 整个窗口矩形都算客户区：透明背景也一样遮挡桌面图标、可拖动
         return HTCLIENT
@@ -407,24 +620,38 @@ def wnd_proc(hwnd, msg, wparam, lparam):
         return 0
 
     if msg == WM_RBUTTONUP:
-        global g_black_theme
         pt = wintypes.POINT(
             ctypes.c_short(lparam & 0xFFFF).value,
             ctypes.c_short((lparam >> 16) & 0xFFFF).value)
         user32.ClientToScreen(hwnd, ctypes.byref(pt))
         menu = user32.CreatePopupMenu()
+        auto_flags = MF_STRING | (MF_CHECKED if g_theme_mode == "auto" else 0)
+        user32.AppendMenuW(menu, auto_flags, 1, "自适应主题")
+        user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         toggle_label = "切换为白色表盘" if g_black_theme else "切换为黑色表盘"
-        user32.AppendMenuW(menu, MF_STRING, 1, toggle_label)
-        user32.AppendMenuW(menu, MF_STRING, 2, "退出时钟")
+        user32.AppendMenuW(menu, MF_STRING, 2, toggle_label)
+        user32.AppendMenuW(menu, MF_STRING, 3, "退出时钟")
         user32.SetForegroundWindow(hwnd)
-        cmd = user32.TrackPopupMenu(menu, TPM_RETURNCMD, pt.x, pt.y,
-                                    0, hwnd, None)
+        g_menu_open = True
+        try:
+            cmd = user32.TrackPopupMenu(menu, TPM_RETURNCMD, pt.x, pt.y,
+                                        0, hwnd, None)
+        finally:
+            g_menu_open = False
         user32.DestroyMenu(menu)
         if cmd == 1:
-            g_black_theme = not g_black_theme
-            save_theme()
+            if g_theme_mode == "auto":
+                g_theme_mode = "black" if g_black_theme else "white"
+            else:
+                g_theme_mode = "auto"
+            save_theme_state()
             paint(datetime.datetime.now())
         elif cmd == 2:
+            g_black_theme = not g_black_theme
+            g_theme_mode = "black" if g_black_theme else "white"
+            save_theme_state()
+            paint(datetime.datetime.now())
+        elif cmd == 3:
             user32.PostQuitMessage(0)
         return 0
 
@@ -434,8 +661,15 @@ def wnd_proc(hwnd, msg, wparam, lparam):
             paint(now)
         return 0
 
+    if msg == WM_ENTERSIZEMOVE:
+        g_in_move = True
+        return 0
+
     if msg == WM_EXITSIZEMOVE:
+        g_in_move = False
         save_position()
+        if g_theme_mode == "auto":
+            paint(datetime.datetime.now())
         return 0
 
     if msg == WM_CLOSE:
@@ -452,7 +686,7 @@ def wnd_proc(hwnd, msg, wparam, lparam):
 
 
 def main():
-    global g_hwnd, g_wndproc, g_black_theme
+    global g_hwnd, g_wndproc, g_black_theme, g_theme_mode
 
     try:
         user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -470,7 +704,7 @@ def main():
     if user32.FindWindowW(class_name, window_title):
         return
 
-    g_black_theme = load_theme()
+    g_theme_mode, g_black_theme = load_theme_state()
     g_wndproc = WNDPROC(wnd_proc)
 
     wc = WNDCLASSEXW()
